@@ -1,0 +1,51 @@
+# Python bytecode and cache
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Environment variables and local secrets
+.env
+.env.*
+!.env.example
+
+# Jupyter Notebook
+.ipynb_checkpoints/
+
+# Generated model and experiment outputs
+digit_model.joblib
+*.pkl
+*.pickle
+*.joblib
+
+# Local datasets and large generated data
+data/
+datasets/
+*.csv
+*.parquet
+
+# Image and experiment outputs (uncomment if you do not want to version these)
+# outputs/
+# predictions/
+# confusion_matrix.png
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Logs and temporary files
+*.log
+*.tmp
+*.bak
