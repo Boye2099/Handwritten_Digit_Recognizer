@@ -87,7 +87,7 @@ The application follows this pipeline:
 Repository layout is:
 
 ``` text
-real-world-digit-reader/
+Handwritten_Digit_Recognizer/
 ├── real_world_digit_reader_v2.py
 ├── README.md
 ├── .gitignore
