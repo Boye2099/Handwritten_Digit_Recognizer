@@ -83,8 +83,8 @@ The application follows this pipeline:
     in red.
 
 ## Project structure
-
-A simple repository layout is:
+ 
+Repository layout is:
 
 ``` text
 real-world-digit-reader/
@@ -92,8 +92,7 @@ real-world-digit-reader/
 ├── README.md
 ├── .gitignore
 ├── requirements.txt
-├── digit_model.joblib       # generated after training; normally not committed
-└── sample_images/           # optional test images
+
 ```
 
 The Python script currently contains the complete workflow in one file.
