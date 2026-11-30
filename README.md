@@ -1,4 +1,4 @@
-# Real-World Handwritten Digit Reader
+# Handwritten Digit Recognizer
 
 A Python-based handwritten digit recognition project that reads
 individual digits and multi-digit numbers from photographs, scans, and
