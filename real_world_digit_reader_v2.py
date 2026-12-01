@@ -9,7 +9,7 @@
 # First run trains for ~1-3 min and saves digit_model.joblib; later runs load it.
 
 # %% Cell 1: Imports & settings
-import os, sys, io, time
+import os, sys, io, time, gzip, zipfile
 import numpy as np
 import matplotlib.pyplot as plt
 import matplotlib.patches as patches
@@ -22,15 +22,68 @@ from sklearn.metrics import accuracy_score, classification_report, ConfusionMatr
 RNG = np.random.default_rng(42)
 MODEL_PATH = "digit_model.joblib"
 LOW_CONF = 0.70          # predictions below this are flagged in red
+MAX_TRAIN = 120000       # cap on training images (keeps training to a few minutes)
 
 # %% Cell 2: Load training data (MNIST via OpenML)
+MNIST_NPZ_URL = "https://storage.googleapis.com/tensorflow/tf-keras-datasets/mnist.npz"
+
+
+def load_mnist_npz(path="mnist.npz"):
+    """Plain NumPy file (no TensorFlow needed). Downloads it if not present.
+    You can also upload mnist.npz to Colab yourself and it will be used."""
+    if not os.path.exists(path):
+        import urllib.request
+        print("Downloading", MNIST_NPZ_URL)
+        urllib.request.urlretrieve(MNIST_NPZ_URL, path)
+    with np.load(path) as d:
+        f = lambda a: a.reshape(len(a), -1).astype(np.float32) / 255.0
+        return (f(d["x_train"]), d["y_train"].astype(int),
+                f(d["x_test"]), d["y_test"].astype(int))
+
+
+def load_emnist_digits():
+    """EMNIST Digits (240k train / 40k test, 500+ writers, same 28x28 format).
+    Looks for the 4 'emnist-digits-*-idx*-ubyte.gz' files (or gzip.zip) in the
+    current folder. Raises FileNotFoundError if they are not there."""
+    names = {k: f"emnist-digits-{k}-idx{3 if 'images' in k else 1}-ubyte.gz"
+             for k in ["train-images", "train-labels", "test-images", "test-labels"]}
+    def read(fname):
+        if os.path.exists(fname):
+            return gzip.open(fname).read()
+        if os.path.exists("gzip.zip"):
+            with zipfile.ZipFile("gzip.zip") as z:
+                for m in z.namelist():
+                    if m.endswith(fname):
+                        return gzip.decompress(z.read(m))
+        raise FileNotFoundError(fname)
+    def images(raw):   # EMNIST files store each image transposed -> .T makes it upright
+        a = np.frombuffer(raw, np.uint8, offset=16).reshape(-1, 28, 28)
+        return (a.transpose(0, 2, 1).reshape(len(a), -1).astype(np.float32) / 255.0)
+    def labels(raw):
+        return np.frombuffer(raw, np.uint8, offset=8).astype(int)
+    return (images(read(names["train-images"])), labels(read(names["train-labels"])),
+            images(read(names["test-images"])), labels(read(names["test-labels"])))
+
+
 def load_training_data():
-    """MNIST: 60k train / 10k test, pixels scaled to 0-1. Falls back to a tiny
-    upscaled sklearn digits set ONLY if there's no internet (for testing)."""
+    """Pixels scaled to 0-1. Order tried:
+    (1) EMNIST digit files, only if you placed them in this folder (optional);
+    (2) MNIST from mnist.npz (file or download);
+    (3) MNIST from OpenML (data_id=554);
+    (4) a tiny upscaled sklearn digits set ONLY if there's no internet (testing)."""
+    try:
+        return (*load_emnist_digits(), "EMNIST-digits")
+    except FileNotFoundError:
+        print("EMNIST digits files not found; trying MNIST (see README).")
+    try:
+        return (*load_mnist_npz(), "MNIST")
+    except Exception as e:
+        print("mnist.npz not available (%s); trying OpenML..." % type(e).__name__)
     try:
         from sklearn.datasets import fetch_openml
-        X, y = fetch_openml("mnist_784", version=1, return_X_y=True,
-                            as_frame=False)
+        # data_id=554 is MNIST on OpenML (same file as .../dataset_554.arff);
+        # asking by ID skips the name lookup that sometimes fails.
+        X, y = fetch_openml(data_id=554, return_X_y=True, as_frame=False)
         X = X.astype(np.float32) / 255.0
         y = y.astype(int)
         return X[:60000], y[:60000], X[60000:], y[60000:], "MNIST"
@@ -52,41 +105,80 @@ def load_training_data():
         return Xtr, ytr, Xte, yte, "digits-fallback"
 
 
-def augment_shifts(X, y, n=30000, max_shift=3):
-    """Extra copies of random training images moved by up to 3 pixels.
-    Real handwriting is never perfectly centered, so this adds robustness."""
+def augment(X, y, n=40000):
+    """Extra training copies that are shifted, slightly rotated, rescaled and
+    made thicker/thinner, like real handwriting photos."""
     idx = RNG.choice(len(X), size=min(n, len(X)), replace=False)
     out = np.empty((len(idx), 784), dtype=np.float32)
+    center = np.array([13.5, 13.5])
     for k, i in enumerate(idx):
-        dy, dx = RNG.integers(-max_shift, max_shift + 1, size=2)
-        out[k] = np.roll(X[i].reshape(28, 28), (dy, dx), axis=(0, 1)).ravel()
+        ang = np.deg2rad(RNG.uniform(-12, 12))
+        sc = RNG.uniform(0.85, 1.15)
+        c, s_ = np.cos(ang), np.sin(ang)
+        M = np.array([[c, -s_], [s_, c]]) / sc
+        offset = center - M @ center + RNG.uniform(-2.5, 2.5, 2)
+        img = ndi.affine_transform(X[i].reshape(28, 28), M, offset=offset, order=1)
+        r = RNG.random()
+        if r < 0.25:
+            img = ndi.grey_dilation(img, size=(2, 2))     # thicker pen
+        elif r < 0.40:
+            img = ndi.grey_erosion(img, size=(2, 2))      # thinner pen
+        out[k] = np.clip(img, 0, 1).ravel()
     return np.vstack([X, out]), np.concatenate([y, y[idx]])
 
+
 # %% Cell 3: Train (or load) the model, then evaluate on the held-out test set
+print("=== STEP 1 of 2: TRAINING (runs first; nothing is read until it finishes) ===")
 t0 = time.time()
 Xtr, ytr, Xte, yte, source = load_training_data()
 print(f"Data source: {source} | train {Xtr.shape} | test {Xte.shape}")
 
-if os.path.exists(MODEL_PATH):
-    model = joblib.load(MODEL_PATH)
-    print("Loaded saved model:", MODEL_PATH)
+FORCE_RETRAIN = False     # set True to ignore any saved model and train again
+MODEL_VERSION = 2         # bump when training changes, so old models are not reused
+
+saved = None
+if os.path.exists(MODEL_PATH) and not FORCE_RETRAIN:
+    try:
+        saved = joblib.load(MODEL_PATH)
+    except Exception:
+        saved = None
+if (isinstance(saved, dict) and saved.get("source") == source
+        and saved.get("version") == MODEL_VERSION):
+    model = saved["model"]
+    print(f"Loaded saved model (trained on {source}).")
 else:
-    Xaug, yaug = augment_shifts(Xtr, ytr)
+    if saved is not None:
+        print("Saved model is from a different dataset/version -> retraining.")
+    if len(Xtr) > MAX_TRAIN:                        # keep training time reasonable
+        keep = RNG.choice(len(Xtr), MAX_TRAIN, replace=False)
+        Xtr, ytr = Xtr[keep], ytr[keep]
+    Xaug, yaug = augment(Xtr, ytr)
     model = MLPClassifier(hidden_layer_sizes=(256, 128), early_stopping=True,
-                          max_iter=40, random_state=42)
+                          n_iter_no_change=5, max_iter=60, random_state=42)
     model.fit(Xaug, yaug)               # input pixels are already 0-1 scaled
-    joblib.dump(model, MODEL_PATH)
-    print(f"Trained on {len(Xaug)} samples in {time.time() - t0:.0f} s; "
-          f"saved to {MODEL_PATH}")
+    print(f"Trained on {len(Xaug)} samples in {time.time() - t0:.0f} s")
+    if source != "digits-fallback":     # never save the weak stand-in model
+        joblib.dump({"model": model, "source": source,
+                     "version": MODEL_VERSION}, MODEL_PATH)
+        print("Saved to", MODEL_PATH)
 
 pred_te = model.predict(Xte)
-print(f"\nTest accuracy ({source}): {accuracy_score(yte, pred_te):.4f}\n")
+test_acc = accuracy_score(yte, pred_te)
+print(f"\nTest accuracy ({source}): {test_acc:.4f}\n")
+if source == "digits-fallback" or test_acc < 0.95:
+    print("!!! WARNING: this model is NOT trained on real MNIST (or is weak). "
+          "Expect many mistakes on real handwriting. Fix the download, then "
+          "set FORCE_RETRAIN = True and rerun. !!!\n")
 print(classification_report(yte, pred_te, digits=3))
 fig, ax = plt.subplots(figsize=(7, 6))
 ConfusionMatrixDisplay.from_predictions(yte, pred_te, cmap="Blues", ax=ax,
                                         colorbar=False)
 ax.set_title(f"Confusion Matrix ({source})")
 plt.show()
+
+print("\n=== STEP 1 DONE: model trained and saved. Now STEP 2: reading handwriting ===")
+if "--train" in sys.argv:        # python script.py --train   (train only, then stop)
+    sys.exit("Training finished. Run again without --train to read photos.")
 
 # %% Cell 4: Preprocessing, turn a photo into clean ink
 def otsu(gray):
@@ -199,6 +291,8 @@ def normalize_digit(ink, box):
 # %% Cell 6: The reader, image in, number out
 def read_number(img, show=True):
     """img: PIL image (photo, scan or screenshot). Returns (text, confidences)."""
+    if "model" not in globals():
+        raise RuntimeError("Train first: run Cell 3 before reading images.")
     ink = to_ink(img)
     boxes = find_digit_boxes(ink)
     if not boxes:
