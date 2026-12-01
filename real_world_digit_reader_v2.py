@@ -105,80 +105,44 @@ def load_training_data():
         return Xtr, ytr, Xte, yte, "digits-fallback"
 
 
-def augment(X, y, n=40000):
-    """Extra training copies that are shifted, slightly rotated, rescaled and
-    made thicker/thinner, like real handwriting photos."""
+def augment_shifts(X, y, n=30000, max_shift=3):
+    """Extra copies of random training images moved by up to 3 pixels.
+    Real handwriting is never perfectly centered, so this adds robustness."""
     idx = RNG.choice(len(X), size=min(n, len(X)), replace=False)
     out = np.empty((len(idx), 784), dtype=np.float32)
-    center = np.array([13.5, 13.5])
     for k, i in enumerate(idx):
-        ang = np.deg2rad(RNG.uniform(-12, 12))
-        sc = RNG.uniform(0.85, 1.15)
-        c, s_ = np.cos(ang), np.sin(ang)
-        M = np.array([[c, -s_], [s_, c]]) / sc
-        offset = center - M @ center + RNG.uniform(-2.5, 2.5, 2)
-        img = ndi.affine_transform(X[i].reshape(28, 28), M, offset=offset, order=1)
-        r = RNG.random()
-        if r < 0.25:
-            img = ndi.grey_dilation(img, size=(2, 2))     # thicker pen
-        elif r < 0.40:
-            img = ndi.grey_erosion(img, size=(2, 2))      # thinner pen
-        out[k] = np.clip(img, 0, 1).ravel()
+        dy, dx = RNG.integers(-max_shift, max_shift + 1, size=2)
+        out[k] = np.roll(X[i].reshape(28, 28), (dy, dx), axis=(0, 1)).ravel()
     return np.vstack([X, out]), np.concatenate([y, y[idx]])
 
-
 # %% Cell 3: Train (or load) the model, then evaluate on the held-out test set
-print("=== STEP 1 of 2: TRAINING (runs first; nothing is read until it finishes) ===")
 t0 = time.time()
 Xtr, ytr, Xte, yte, source = load_training_data()
 print(f"Data source: {source} | train {Xtr.shape} | test {Xte.shape}")
 
-FORCE_RETRAIN = False     # set True to ignore any saved model and train again
-MODEL_VERSION = 2         # bump when training changes, so old models are not reused
-
-saved = None
-if os.path.exists(MODEL_PATH) and not FORCE_RETRAIN:
-    try:
-        saved = joblib.load(MODEL_PATH)
-    except Exception:
-        saved = None
-if (isinstance(saved, dict) and saved.get("source") == source
-        and saved.get("version") == MODEL_VERSION):
-    model = saved["model"]
-    print(f"Loaded saved model (trained on {source}).")
+if os.path.exists(MODEL_PATH):
+    model = joblib.load(MODEL_PATH)
+    print("Loaded saved model:", MODEL_PATH)
 else:
-    if saved is not None:
-        print("Saved model is from a different dataset/version -> retraining.")
     if len(Xtr) > MAX_TRAIN:                        # keep training time reasonable
         keep = RNG.choice(len(Xtr), MAX_TRAIN, replace=False)
         Xtr, ytr = Xtr[keep], ytr[keep]
-    Xaug, yaug = augment(Xtr, ytr)
+    Xaug, yaug = augment_shifts(Xtr, ytr)
     model = MLPClassifier(hidden_layer_sizes=(256, 128), early_stopping=True,
-                          n_iter_no_change=5, max_iter=60, random_state=42)
+                          max_iter=40, random_state=42)
     model.fit(Xaug, yaug)               # input pixels are already 0-1 scaled
-    print(f"Trained on {len(Xaug)} samples in {time.time() - t0:.0f} s")
-    if source != "digits-fallback":     # never save the weak stand-in model
-        joblib.dump({"model": model, "source": source,
-                     "version": MODEL_VERSION}, MODEL_PATH)
-        print("Saved to", MODEL_PATH)
+    joblib.dump(model, MODEL_PATH)
+    print(f"Trained on {len(Xaug)} samples in {time.time() - t0:.0f} s; "
+          f"saved to {MODEL_PATH}")
 
 pred_te = model.predict(Xte)
-test_acc = accuracy_score(yte, pred_te)
-print(f"\nTest accuracy ({source}): {test_acc:.4f}\n")
-if source == "digits-fallback" or test_acc < 0.95:
-    print("!!! WARNING: this model is NOT trained on real MNIST (or is weak). "
-          "Expect many mistakes on real handwriting. Fix the download, then "
-          "set FORCE_RETRAIN = True and rerun. !!!\n")
+print(f"\nTest accuracy ({source}): {accuracy_score(yte, pred_te):.4f}\n")
 print(classification_report(yte, pred_te, digits=3))
 fig, ax = plt.subplots(figsize=(7, 6))
 ConfusionMatrixDisplay.from_predictions(yte, pred_te, cmap="Blues", ax=ax,
                                         colorbar=False)
 ax.set_title(f"Confusion Matrix ({source})")
 plt.show()
-
-print("\n=== STEP 1 DONE: model trained and saved. Now STEP 2: reading handwriting ===")
-if "--train" in sys.argv:        # python script.py --train   (train only, then stop)
-    sys.exit("Training finished. Run again without --train to read photos.")
 
 # %% Cell 4: Preprocessing, turn a photo into clean ink
 def otsu(gray):
@@ -291,8 +255,6 @@ def normalize_digit(ink, box):
 # %% Cell 6: The reader, image in, number out
 def read_number(img, show=True):
     """img: PIL image (photo, scan or screenshot). Returns (text, confidences)."""
-    if "model" not in globals():
-        raise RuntimeError("Train first: run Cell 3 before reading images.")
     ink = to_ink(img)
     boxes = find_digit_boxes(ink)
     if not boxes:
