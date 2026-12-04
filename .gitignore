@@ -1,51 +1,48 @@
-# Python bytecode and cache
+# ---- Python ----
 __pycache__/
 *.py[cod]
-*$py.class
+*.egg-info/
+build/
+dist/
 .pytest_cache/
 .mypy_cache/
-.ruff_cache/
-.coverage
-htmlcov/
+.ipynb_checkpoints/
 
-# Virtual environments
+# ---- Virtual environments ----
 .venv/
 venv/
 env/
 ENV/
 
-# Environment variables and local secrets
+# ---- Secrets / local config ----
 .env
 .env.*
-!.env.example
+*.pem
 
-# Jupyter Notebook
-.ipynb_checkpoints/
-
-# Generated model and experiment outputs
-digit_model.joblib
-*.pkl
-*.pickle
-*.joblib
-
-# Local datasets and large generated data
+# ---- Dataset (re-downloaded automatically, ~11 MB) ----
+mnist.npz
+mnist.npz.part
+*.gz
 data/
-datasets/
-*.csv
-*.parquet
 
-# Image and experiment outputs (uncomment if you do not want to version these)
-# outputs/
-# predictions/
-# confusion_matrix.png
+# ---- Test uploads and scratch files ----
+uploads/
+samples_private/
+*.tmp
+*.log
 
-# OS and editor files
-.DS_Store
-Thumbs.db
+# ---- Editors / IDEs ----
 .vscode/
 .idea/
+*.swp
+*.swo
 
-# Logs and temporary files
-*.log
-*.tmp
-*.bak
+# ---- OS files ----
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# NOTE: digit_model.joblib (~2 MB) is intentionally NOT ignored,
+# so Colab and other machines can load the trained model instantly.
+# If you prefer to retrain every time, uncomment the next line:
+# digit_model.joblib
