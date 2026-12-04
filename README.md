@@ -164,6 +164,3 @@ Python · scikit-learn (`MLPClassifier`) · NumPy · SciPy (`ndimage`) · Pillow
 - [MNIST](http://yann.lecun.com/exdb/mnist/): LeCun, Cortes and Burges
 - Otsu's method: N. Otsu, 1979
 
-## License
-
-Add your preferred license here (for example MIT) and include a `LICENSE` file.
