@@ -4,7 +4,7 @@ Reads handwritten digits and whole numbers from a photo or a drawing.
 Pipeline: photo -> clean ink -> find each digit -> MNIST-style 28x28 -> neural network -> number.
 Digits the model is unsure about are marked in red.
 
-**Live demo:** [PASTE YOUR RENDER LINK]
+**Live demo:** https://digit-reader-fume.onrender.com
 
 ## Model
 - Neural network with two hidden layers (256 and 128 neurons), trained with scikit-learn on MNIST
