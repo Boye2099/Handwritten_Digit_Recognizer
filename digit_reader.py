@@ -1,19 +1,42 @@
-"""Core digit-reading pipeline (no matplotlib, so it is light enough for Render)."""
+"""Core digit-reading pipeline. Uses only numpy, scipy and Pillow, so it runs
+fast on Render. The model is stored as plain weights (digit_model.npz), so there
+are no scikit-learn version problems."""
 import os, io, base64
 import numpy as np
-import joblib
 from PIL import Image, ImageOps, ImageDraw
 from scipy import ndimage as ndi
 
-MODEL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "digit_model.joblib")
+HERE = os.path.dirname(os.path.abspath(__file__))
+MODEL_PATH = os.path.join(HERE, "digit_model.npz")
 LOW_CONF = 0.70          # predictions below this are flagged in red
 
+
+class NumpyMLP:
+    """The trained network (784-256-128-10), run with plain numpy."""
+    def __init__(self, path):
+        d = np.load(path)
+        n = int(d["n_layers"])
+        self.W = [d["W%d" % i].astype(np.float32) for i in range(n)]
+        self.b = [d["b%d" % i].astype(np.float32) for i in range(n)]
+
+    def predict_proba(self, X):
+        h = X.astype(np.float32)
+        for W, b in zip(self.W[:-1], self.b[:-1]):
+            h = np.maximum(h @ W + b, 0)                 # ReLU
+        z = h @ self.W[-1] + self.b[-1]
+        z -= z.max(axis=1, keepdims=True)
+        e = np.exp(z)
+        return e / e.sum(axis=1, keepdims=True)          # softmax
+
+
 _model = None
+def model_available():
+    return os.path.exists(MODEL_PATH)
+
 def get_model():
-    """Load the trained model once, the first time it is needed."""
     global _model
     if _model is None:
-        _model = joblib.load(MODEL_PATH)
+        _model = NumpyMLP(MODEL_PATH)
     return _model
 
 
@@ -39,7 +62,12 @@ def otsu(gray):
 
 def to_ink(img):
     """Float array (0-255): ink is BRIGHT, background is 0."""
-    img = ImageOps.exif_transpose(img).convert("L")
+    img = ImageOps.exif_transpose(img)
+    if img.mode in ("RGBA", "LA", "P"):                  # flatten transparency onto white
+        img = img.convert("RGBA")
+        bg = Image.new("RGBA", img.size, (255, 255, 255, 255))
+        img = Image.alpha_composite(bg, img)
+    img = img.convert("L")
     if max(img.size) > 1200:
         s = 1200 / max(img.size)
         img = img.resize((int(img.width * s), int(img.height * s)), Image.LANCZOS)

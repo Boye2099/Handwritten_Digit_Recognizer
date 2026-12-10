@@ -113,8 +113,12 @@ async function send(blob, name) {
   const fd = new FormData(); fd.append("image", blob, name);
   try {
     const res = await fetch("/predict", { method: "POST", body: fd });
-    const data = await res.json();
-    if (!res.ok) { $("msg").textContent = data.error || "Something went wrong."; return; }
+    let data = null;
+    try { data = await res.json(); } catch (e) {}
+    if (!res.ok || !data) {
+      $("msg").textContent = (data && data.error) || ("Server error (" + res.status + "). Wait a minute and try again.");
+      return;
+    }
     $("msg").textContent = "";
     $("text").textContent = data.text;
     $("annot").src = data.image;
@@ -148,11 +152,14 @@ def index():
 
 @app.get("/health")
 def health():
-    return jsonify(status="ok")
+    return jsonify(status="ok", model_loaded=digit_reader.model_available())
 
 
 @app.post("/predict")
 def predict():
+    if not digit_reader.model_available():
+        return jsonify(error="The model file digit_model.npz is missing from the server. "
+                             "Upload it to the GitHub repo and redeploy."), 503
     f = request.files.get("image")
     if f is None:
         return jsonify(error="No image received."), 400
@@ -161,7 +168,11 @@ def predict():
         img.load()
     except Exception:
         return jsonify(error="That file is not a readable image."), 400
-    result = digit_reader.read_image(img)
+    try:
+        result = digit_reader.read_image(img)
+    except Exception as e:
+        app.logger.exception("prediction failed")
+        return jsonify(error="Could not read this image (%s). Try another photo." % type(e).__name__), 500
     if result is None:
         return jsonify(error="No digits found. Try dark pen on plain paper in good light."), 422
     return jsonify(result)
